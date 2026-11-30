@@ -37,7 +37,8 @@ Three properties follow from this arrangement.
 | Area | Capability |
 | --- | --- |
 | **Live status** | The state of each session (thinking, working, needs you, your turn, done, idle), rendered by the Mika character, in the header and in the menu bar title. |
-| **Alerts** | An always-on-top popup with a ringtone when a session is blocked on the user, on the display in use. Optional alerts on completion. Quiet hours. |
+| **Alerts** | An always-on-top popup with a ringtone when a session is blocked on the user, on the display in use. A calm popup, which stays until clicked, when a session finishes or hands back the turn. Quiet hours. |
+| **Phone & Watch** | Optional: each alert is also sent to an ntfy topic, so it reaches the user's iPhone and Apple Watch. Off by default. |
 | **Answer from Mika** | A permission request is approved or denied from the popup: Allow, Always allow (Claude Code only), Deny, or returned to the terminal. |
 | **Session focus** | One action brings the correct Terminal or iTerm2 tab to the front, or otherwise the application hosting the agent. |
 | **Token usage** | A live counter for today, this month or all time, with estimated cost, tokens per second and a per-model breakdown. |
@@ -45,7 +46,7 @@ Three properties follow from this arrangement.
 | **Plan limits** | The remaining share of Claude and Codex limits, and the reset time of each. |
 | **Sessions** | Title, model, effort, subagents, calls, cache hit rate, tokens, cost, context fill and prompt-cache expiry per session. |
 | **Machine health** | Central processing unit (CPU) load, memory and temperature for the machine, plus CPU and memory for every agent and each process it started. |
-| **Settings** | Sounds, popup behaviour, default range, cost estimates, motion level, menu bar title style, the Liquid Glass skin, tracked agents, update interval, hooks and launch at login. |
+| **Settings** | Sounds, popup behaviour, ntfy (Phone & Watch), default range, cost estimates, motion level, menu bar title style, the Liquid Glass skin, tracked agents, update interval, hooks and launch at login. |
 
 ### Agent compatibility
 
@@ -148,10 +149,14 @@ On each state change, `alert_on_change` selects the response.
 | --- | --- |
 | → Needs you | The popup appears with a ringtone (three rings, two seconds apart) and remains until the user acts. |
 | → Needs you, while the popup awaits an answer for another session | A chime and a notification. The first request is never covered. |
-| → Your turn | Nothing is blocked, so at most one chime. The default is no sound. |
-| → Done | A popup that clears itself after 12 s, where "alert when finished" is enabled. |
+| → Your turn | Nothing is blocked: at most one chime (the default is no sound), and a calm popup that stays until clicked. |
+| → Done | One chime and a calm popup that stays until clicked, where "alert when finished" is enabled. |
+| → Done or Your turn, while the popup awaits an answer for another session | Only the menu-bar ghost calls. The waiting popup is never covered. |
+| → Thinking or Working (back at work) | A calm popup for that session closes by itself. |
 
-All sounds are subject to the sound setting and to quiet hours.
+Calm popups never take keyboard focus, so they can't swallow what the user is typing. "Popup when an agent finishes or hands you the turn" turns them off. All sounds are subject to the sound setting and to quiet hours.
+
+With ntfy turned on, each session's first call (needs you, finished or your turn) is also posted to the ntfy topic: priority 5 for needs you, 3 for the others. Pushes follow quiet hours and are sent on a background thread with a 5 s timeout, so a slow server never delays the popup.
 
 ### Permission request protocol
 
@@ -263,7 +268,8 @@ The listener is `tiny_http`, bound to `127.0.0.1:47321`. It accepts bodies of up
 
 Mika runs entirely on the user's machine. It reads the agents' local logs and the process list. It does not upload code, prompts or usage data.
 
-- **One outbound request.** The only network call retrieves the Claude plan limits from `api.anthropic.com`, using the sign-in that Claude Code already keeps in the Keychain. The token is held in memory for that request only and is never logged. With "Claude limits" disabled in Settings, Mika accesses neither the Keychain nor the network.
+- **Claude limits request.** One network call retrieves the Claude plan limits from `api.anthropic.com`, using the sign-in that Claude Code already keeps in the Keychain. The token is held in memory for that request only and is never logged. With "Claude limits" disabled in Settings, Mika accesses neither the Keychain nor the network for it.
+- **Optional ntfy pushes.** Only when the user turns on Settings → Phone & Watch, each alert's agent name, state and folder path (e.g. "Claude Code needs you · ~/code/app") are posted to the configured ntfy server (`https://ntfy.sh` unless changed). Prompts, code, tool names and permission details are never sent. The topic name is the only secret: anyone who knows it can read the topic, so Mika starts with a random one. A self-hosted ntfy server works too.
 - **Loopback listener only.** The hook listener binds to `127.0.0.1`. It is not reachable from outside the machine.
 - **Apple Events.** Mika requests automation permission in order to select the terminal tab of the agent that needs the user. Without it, Mika brings the application to the front instead.
 - **Hook ownership stays with the user.** Installation and removal are each a single action. Mika backs up the existing file first and leaves the user's own hooks untouched.
