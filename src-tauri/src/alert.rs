@@ -40,6 +40,12 @@ impl AlertKind {
     pub fn needs_answer(self) -> bool {
         matches!(self, AlertKind::Waiting | AlertKind::Permission)
     }
+
+    /// Only a popup waiting on an answer takes the keyboard (Enter opens the
+    /// session). A calm one must not, or it swallows what the user is typing.
+    pub fn takes_focus(self) -> bool {
+        self.needs_answer()
+    }
 }
 
 /// What the popup shows, raised when a session starts waiting or finishes.
@@ -132,7 +138,9 @@ pub fn show(app: &AppHandle, info: AlertInfo, ring: Option<String>) -> tauri::Re
         window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))?;
     }
     window.show()?;
-    window.set_focus()?;
+    if info.kind.takes_focus() {
+        window.set_focus()?;
+    }
     let _ = app.emit_to(WINDOW, "alert", &info);
 
     if let Some(sound) = ring {
@@ -336,6 +344,16 @@ mod tests {
         assert!(!state_with(AlertKind::Turn, "a").is_calm_for("b"));
         assert!(!state_with(AlertKind::Waiting, "a").is_calm_for("a"));
         assert!(!AlertState::default().is_calm_for("a"));
+    }
+
+    #[test]
+    fn calm_popups_leave_the_keyboard_alone() {
+        // A calm popup that grabbed focus would swallow the Enter the user
+        // types in their terminal and close itself.
+        assert!(!AlertKind::Done.takes_focus());
+        assert!(!AlertKind::Turn.takes_focus());
+        assert!(AlertKind::Waiting.takes_focus());
+        assert!(AlertKind::Permission.takes_focus());
     }
 
     #[test]

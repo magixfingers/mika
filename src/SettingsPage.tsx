@@ -154,6 +154,53 @@ const HOOK_COPY = {
   },
 };
 
+/**
+ * A text setting that saves on blur or Enter, so Rust's clean-up of the value
+ * never fights the user mid-word (e.g. trimming the "/" of "https://").
+ */
+function TextSetting({ value, onSave, label }: { value: string; onSave: (value: string) => void; label: string }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = () => {
+    if (draft !== value) onSave(draft);
+  };
+  return (
+    <input
+      className="text"
+      value={draft}
+      spellCheck={false}
+      aria-label={label}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => e.key === "Enter" && save()}
+    />
+  );
+}
+
+/** Sends a test push to the ntfy topic and says how it went, inline. */
+function NtfyTestRow() {
+  const [result, setResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      await invoke("ntfy_test");
+      setResult("Sent. It should show on your iPhone and Watch in a few seconds.");
+    } catch (e) {
+      setResult(`Couldn't send: ${String(e)}`);
+    }
+    setBusy(false);
+  };
+  return (
+    <Row label="Test" hint={result ?? "Sends one message to the topic above."}>
+      <button className="button" disabled={busy} onClick={run}>
+        Send test
+      </button>
+    </Row>
+  );
+}
+
 /** An agent's hooks: whether they're installed, with install and remove buttons. */
 function HooksRow({ agent }: { agent: "claude" | "codex" }) {
   const copy = HOOK_COPY[agent];
@@ -244,7 +291,12 @@ export function SettingsPage() {
             <Toggle on={s.answer_from_mika} onChange={set("answer_from_mika")} label="Answer permission requests" />
           </Row>
         )}
-        <Row label="Your turn" hint="When an agent is waiting for your next message. Show makes the menu-bar ghost call you; Chime also plays the sound once.">
+        {s.alert_popup && (
+          <Row label="Popup when an agent finishes or hands you the turn" hint="Stays on screen until you click it.">
+            <Toggle on={s.popup_on_finish} onChange={set("popup_on_finish")} label="Popup when an agent finishes or hands you the turn" />
+          </Row>
+        )}
+        <Row label="Your turn" hint="When an agent is waiting for your next message. Show makes the menu-bar ghost call you (and opens the popup, if that's on); Chime also plays the sound once.">
           <Choice
             label="Your turn"
             value={s.turn_alert}
@@ -252,7 +304,7 @@ export function SettingsPage() {
             options={[["off", "Off"], ["status", "Show"], ["chime", "Chime"]]}
           />
         </Row>
-        <Row label="Alert when an agent finishes" hint="The menu-bar ghost bobs in its done color and the sound plays once. Click the ghost to see who finished.">
+        <Row label="Alert when an agent finishes" hint="The menu-bar ghost bobs in its done color, the sound plays once, and the popup opens if that's on. Click the ghost to see who finished.">
           <Toggle on={s.alert_on_done} onChange={set("alert_on_done")} label="Alert when an agent finishes" />
         </Row>
         <Row label="Quiet hours" hint="No alert sound during these hours; the screen still shows alerts.">
@@ -264,6 +316,32 @@ export function SettingsPage() {
             <span className="muted">to</span>
             <input className="time" type="time" value={s.quiet_end} onChange={(e) => set("quiet_end")(e.target.value)} aria-label="Quiet until" />
           </Row>
+        )}
+      </Section>
+
+      <Section title="Phone & Watch">
+        <Row
+          label="Send alerts to ntfy"
+          hint="Sends the agent, its state and the folder name to your ntfy server. Nothing else leaves your Mac."
+        >
+          <Toggle on={s.ntfy_enabled} onChange={set("ntfy_enabled")} label="Send alerts to ntfy" />
+        </Row>
+        {s.ntfy_enabled && (
+          <>
+            <Row label="Server">
+              <TextSetting value={s.ntfy_server} onSave={set("ntfy_server")} label="ntfy server" />
+            </Row>
+            <Row
+              label="Topic"
+              hint="Subscribe to this topic in the ntfy iPhone app. Your Watch shows what your iPhone receives. Anyone who knows the topic can read it."
+            >
+              <TextSetting value={s.ntfy_topic} onSave={set("ntfy_topic")} label="ntfy topic" />
+              <button className="button" onClick={() => navigator.clipboard.writeText(s.ntfy_topic)}>
+                Copy
+              </button>
+            </Row>
+            <NtfyTestRow />
+          </>
         )}
       </Section>
 

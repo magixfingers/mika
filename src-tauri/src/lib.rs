@@ -540,6 +540,7 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
         // opens if the user wants it.
         AgentState::Turn if settings.turn_alert != "off" => {
             if raise(AgentState::Turn) {
+                push_to_watch(&settings, now.agent, AgentState::Turn, now.cwd.as_deref());
                 if settings.turn_alert == "chime" {
                     chime();
                 }
@@ -550,6 +551,7 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
         }
         AgentState::Done if settings.alert_on_done => {
             if raise(AgentState::Done) {
+                push_to_watch(&settings, now.agent, AgentState::Done, now.cwd.as_deref());
                 chime();
                 calm_popup(AlertKind::Done, format!("{label} finished"))
             } else {
@@ -559,7 +561,9 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
         // Blocked: the ghost turns red, and the popup still opens on its own
         // so a permission request can be answered right away.
         AgentState::Waiting => {
-            raise(AgentState::Waiting);
+            if raise(AgentState::Waiting) {
+                push_to_watch(&settings, now.agent, AgentState::Waiting, now.cwd.as_deref());
+            }
             if busy {
                 // Never cover a popup still waiting on an answer for another session.
                 alert(app.clone(), format!("{label} needs you"), folder.clone());
@@ -574,6 +578,31 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
     if let Err(err) = result {
         eprintln!("mika: alert popup failed: {err}");
     }
+}
+
+/// Sends an attention moment to the user's ntfy topic when they turned that
+/// on: only the agent, its state and the folder leave the Mac.
+fn push_to_watch(settings: &Settings, agent: &str, state: AgentState, cwd: Option<&str>) {
+    if !settings.push_allowed() {
+        return;
+    }
+    if let Some(push) = ntfy::push_for(agent, state, &short_path(cwd)) {
+        ntfy::send_in_background(settings.ntfy_server.clone(), settings.ntfy_topic.clone(), push);
+    }
+}
+
+/// Sends a test message to the ntfy topic from Settings, returning why it
+/// failed. Async so the wait runs off the main thread.
+#[tauri::command]
+async fn ntfy_test(app: AppHandle) -> Result<(), String> {
+    let settings = current_settings(&app);
+    let push = ntfy::Push {
+        title: "Mika test".into(),
+        body: "Alerts will arrive here.".into(),
+        priority: 3,
+        tags: "ghost",
+    };
+    ntfy::send(&settings.ntfy_server, &settings.ntfy_topic, &push, ntfy::TIMEOUT)
 }
 
 /// The agent process running a session and the app hosting it, matched like
@@ -659,6 +688,11 @@ fn handle_permission(app: &AppHandle, ask: permission::Request, request: tiny_ht
     let change = track(app, waiting);
     let settings = current_settings(app);
     let tracked = if ask.agent == "codex" { settings.track_codex } else { settings.track_claude };
+    // This path skips alert_on_change, so it calls the Watch itself, once.
+    let newly_waiting = change.as_ref().is_some_and(|(before, _)| *before != Some(AgentState::Waiting));
+    if tracked && settings.alert_popup && settings.answer_from_mika && newly_waiting {
+        push_to_watch(&settings, ask.agent, AgentState::Waiting, ask.cwd.as_deref());
+    }
     if !(tracked && settings.alert_popup && settings.answer_from_mika) {
         let _ = request.respond(tiny_http::Response::empty(204));
         if let Some((before, Some(now))) = change {
@@ -743,7 +777,7 @@ pub fn run() {
         .manage(AlertState::default())
         .manage(Permissions::default())
         .manage(Attention::default())
-        .invoke_handler(tauri::generate_handler![latest_snapshot, session_statuses, latest_tokens, claude_limits, alert, log_frontend, get_settings, set_settings, preview_sound, hooks_status, install_hooks, remove_hooks, show_alert, dismiss_alert, open_alert_target, current_alert, focus_app, answer_permission, attention_list, open_attention, clear_attention, open_main_from_attention])
+        .invoke_handler(tauri::generate_handler![latest_snapshot, session_statuses, latest_tokens, claude_limits, alert, log_frontend, get_settings, set_settings, preview_sound, hooks_status, install_hooks, remove_hooks, show_alert, dismiss_alert, open_alert_target, current_alert, focus_app, answer_permission, attention_list, open_attention, clear_attention, open_main_from_attention, ntfy_test])
         .setup(|app| {
             // Menu bar only: no Dock icon and no Cmd+Tab entry. Bundled builds
             // also set LSUIElement (Info.plist) so the Dock icon never flashes.
