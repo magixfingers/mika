@@ -163,6 +163,10 @@ export interface Settings {
   turn_alert: "off" | "status" | "chime";
   alert_popup: boolean;
   answer_from_mika: boolean;
+  popup_on_finish: boolean;
+  ntfy_enabled: boolean;
+  ntfy_server: string;
+  ntfy_topic: string;
   quiet_hours: boolean;
   quiet_start: string;
   quiet_end: string;
@@ -192,7 +196,7 @@ export interface AttentionItem {
 // Mirrors src-tauri/src/alert.rs.
 
 export interface AlertInfo {
-  kind: "waiting" | "done" | "permission";
+  kind: "waiting" | "done" | "turn" | "permission";
   session_id: string;
   agent: string;
   title: string;

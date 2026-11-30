@@ -1,6 +1,7 @@
 //! The alert popup: a small always-on-top window ("needs you" with a repeating
-//! ringtone, or "finished" with a single chime), and a way to jump straight to
-//! the terminal tab or app running the session that raised it.
+//! ringtone, or a calm "finished" / "your turn" that stays until clicked), and
+//! a way to jump straight to the terminal tab or app running the session that
+//! raised it.
 
 use std::process::Command;
 use std::sync::Mutex;
@@ -21,8 +22,6 @@ const MARGIN: f64 = 16.0;
 /// until the user responds.
 const RING_GAP: Duration = Duration::from_secs(2);
 const MAX_RINGS: u32 = 3;
-/// A "finished" popup needs no answer, so it clears itself after this long.
-const DONE_LINGER: Duration = Duration::from_secs(12);
 
 /// Why the popup is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,8 +29,23 @@ const DONE_LINGER: Duration = Duration::from_secs(12);
 pub enum AlertKind {
     Waiting,
     Done,
+    /// The agent handed the turn back and waits for the next message.
+    Turn,
     /// A permission request the user can answer right in the popup.
     Permission,
+}
+
+impl AlertKind {
+    /// True while an agent is blocked on the user; Done and Turn are calm.
+    pub fn needs_answer(self) -> bool {
+        matches!(self, AlertKind::Waiting | AlertKind::Permission)
+    }
+
+    /// Only a popup waiting on an answer takes the keyboard (Enter opens the
+    /// session). A calm one must not, or it swallows what the user is typing.
+    pub fn takes_focus(self) -> bool {
+        self.needs_answer()
+    }
 }
 
 /// What the popup shows, raised when a session starts waiting or finishes.
@@ -71,10 +85,25 @@ impl AlertState {
         self.current().filter(|a| a.kind == AlertKind::Permission)
     }
 
-    /// True while a popup that needs an answer is up for another session.
-    pub fn waiting_on_other(&self, session_id: &str) -> bool {
-        self.current()
-            .is_some_and(|a| a.kind != AlertKind::Done && a.session_id != session_id)
+    /// True while a popup still waiting on an answer is up for another session:
+    /// a live permission request, or a needs-you whose agent is still blocked.
+    pub fn waiting_on_other(&self, session_id: &str, still_waiting: impl Fn(&str) -> bool) -> bool {
+        self.current().is_some_and(|a| {
+            a.session_id != session_id
+                && match a.kind {
+                    // A live request is answered right in the popup.
+                    AlertKind::Permission => true,
+                    // Answered elsewhere (e.g. in the terminal): no longer waiting.
+                    AlertKind::Waiting => still_waiting(&a.session_id),
+                    AlertKind::Done | AlertKind::Turn => false,
+                }
+        })
+    }
+
+    /// True when the popup is a calm one (finished or your turn) for this
+    /// session, so it should close once the agent is back at work.
+    pub fn is_calm_for(&self, session_id: &str) -> bool {
+        self.current().is_some_and(|a| !a.kind.needs_answer() && a.session_id == session_id)
     }
 }
 
@@ -118,22 +147,14 @@ pub fn show(app: &AppHandle, info: AlertInfo, ring: Option<String>) -> tauri::Re
         window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))?;
     }
     window.show()?;
-    window.set_focus()?;
+    if info.kind.takes_focus() {
+        window.set_focus()?;
+    }
     let _ = app.emit_to(WINDOW, "alert", &info);
 
-    if info.kind == AlertKind::Done {
-        let app = app.clone();
-        thread::spawn(move || {
-            thread::sleep(DONE_LINGER);
-            if app.state::<AlertState>().generation.load(Ordering::SeqCst) == generation {
-                dismiss(&app);
-            }
-        });
-    }
-
     if let Some(sound) = ring {
-        // A finished session gets one chime; a waiting one rings until answered.
-        let rings = if info.kind == AlertKind::Done { 1 } else { MAX_RINGS };
+        // A calm popup gets one chime; a waiting one rings until answered.
+        let rings = if info.kind.needs_answer() { MAX_RINGS } else { 1 };
         let app = app.clone();
         thread::spawn(move || {
             for _ in 0..rings {
@@ -297,6 +318,68 @@ pub fn open_target(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_with(kind: AlertKind, session: &str) -> AlertState {
+        let state = AlertState::default();
+        *state.current.lock().unwrap() = Some(AlertInfo {
+            kind,
+            session_id: session.into(),
+            agent: "claude".into(),
+            title: String::new(),
+            body: String::new(),
+            tool: None,
+            host_app: None,
+            pid: None,
+            since_ms: 0,
+            request_id: None,
+            detail: None,
+            can_always: false,
+        });
+        state
+    }
+
+    #[test]
+    fn calm_popups_never_block_others() {
+        let blocked = |_: &str| true;
+        assert!(!state_with(AlertKind::Turn, "a").waiting_on_other("b", blocked));
+        assert!(!state_with(AlertKind::Done, "a").waiting_on_other("b", blocked));
+        assert!(state_with(AlertKind::Waiting, "a").waiting_on_other("b", blocked));
+        assert!(state_with(AlertKind::Permission, "a").waiting_on_other("b", blocked));
+    }
+
+    #[test]
+    fn a_needs_you_popup_stops_blocking_once_its_agent_moves_on() {
+        // The user answered A in the terminal and A is back at work: its stale
+        // popup must not hold back B's popup.
+        let moved_on = |_: &str| false;
+        assert!(!state_with(AlertKind::Waiting, "a").waiting_on_other("b", moved_on));
+        // A live permission request still blocks: it is answered in the popup.
+        assert!(state_with(AlertKind::Permission, "a").waiting_on_other("b", moved_on));
+    }
+
+    #[test]
+    fn knows_which_popup_closes_when_work_resumes() {
+        assert!(state_with(AlertKind::Done, "a").is_calm_for("a"));
+        assert!(state_with(AlertKind::Turn, "a").is_calm_for("a"));
+        assert!(!state_with(AlertKind::Turn, "a").is_calm_for("b"));
+        assert!(!state_with(AlertKind::Waiting, "a").is_calm_for("a"));
+        assert!(!AlertState::default().is_calm_for("a"));
+    }
+
+    #[test]
+    fn calm_popups_leave_the_keyboard_alone() {
+        // A calm popup that grabbed focus would swallow the Enter the user
+        // types in their terminal and close itself.
+        assert!(!AlertKind::Done.takes_focus());
+        assert!(!AlertKind::Turn.takes_focus());
+        assert!(AlertKind::Waiting.takes_focus());
+        assert!(AlertKind::Permission.takes_focus());
+    }
+
+    #[test]
+    fn turn_serializes_for_the_popup() {
+        assert_eq!(serde_json::to_string(&AlertKind::Turn).unwrap(), "\"turn\"");
+    }
 
     #[test]
     fn reads_tty_from_ps() {

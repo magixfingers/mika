@@ -14,23 +14,25 @@ Developers who run several Claude Code and Codex sessions at once on their own M
 
 ## Product Purpose
 
-Mika is an observability and control layer for local AI coding agents. It reports each session's state, token use and cost, remaining Claude and Codex plan limits, and machine and per-agent load. When a session needs the user, it raises an always-on-top alert with a ringtone, lets the user answer the permission request in place, and brings the right terminal tab to the front.
+Mika is an observability and control layer for local AI coding agents. It reports each session's state, token use and cost, remaining Claude and Codex plan limits, and machine and per-agent load. When a session needs the user, it raises an always-on-top alert with a ringtone, lets the user answer the permission request in place, and brings the right terminal tab to the front. When a session finishes, hands the turn back, or is blocked, the menu-bar ghost takes that state's color and bobs, a ring plays once, and a calm popup stays on screen until clicked. Optionally, each alert also reaches the user's iPhone and Apple Watch through ntfy. Clicking the ghost lists every session waiting on the user, and clicking one opens it.
 
 Success: the user never misses a blocked agent, and one glance at the menu bar or window tells them where everything stands.
 
 ## Positioning
 
 - **Answer in place:** approve, always-allow or deny a permission request from Mika's popup, and jump straight to the exact Terminal or iTerm2 tab.
-- **Fully local:** everything comes from the agents' local logs, hooks and the process list. Nothing is uploaded; the only network call is the optional Claude plan-limits request.
+- **Fully local:** everything comes from the agents' local logs, hooks and the process list. Nothing is uploaded; the only network calls are the optional Claude plan-limits request and, when the user turns it on, alerts sent to their ntfy topic (agent, state and folder only).
+- **Called from the menu bar:** a finished or blocked agent changes the menu-bar ghost itself, so the user notices it even with every window hidden.
 - **One glance:** status, tokens, limits and machine load for every agent in a single menu-bar window.
 - **A character:** the Mika ghost shows the agents' mood (idle, thinking, working, your turn, needs you, done) in the header, the menu bar and the alert.
 
 ## Operating Context
 
 - Lives in the macOS menu bar; the window is opened, glanced at, and hidden again.
+- The menu-bar ghost is also the attention signal. Clicking it opens the main window when nothing is waiting. When sessions are waiting, it opens a small attention list instead, most urgent first: needs you, then your turn, then done. Starting work in a session, or opening it from the list, removes it from the list.
 - Agents run in Terminal, iTerm2, other terminals, or the ChatGPT app (Codex).
 - Hooks are optional: tokens, sessions and machine health work without them; hooks add live status, alerts and in-place answers. Hooks are installed from Settings → Integrations.
-- Pages: Overview (machine load, token totals and cost, plan limits, models, activity heatmap and trend), Agents (running agents with process trees, session list), Settings. A separate always-on-top alert popup.
+- Pages: Overview (machine load, token totals and cost, plan limits, models, activity heatmap and trend), Agents (running agents with process trees, session list), Settings. A separate always-on-top alert popup, and the attention list under the menu-bar ghost.
 
 ## Capabilities and Constraints
 
@@ -40,6 +42,7 @@ Success: the user never misses a blocked agent, and one glance at the menu bar o
 - Two skins stay supported: Classic and Liquid Glass.
 - Costs are estimates from public API prices, not the actual bill.
 - Claude limits come from an undocumented Anthropic endpoint that may change.
+- Each attention trigger follows its Settings switch: Your turn (chime, silent or off) and Alert when an agent finishes. The ghost stops bobbing once the user opens the list or turns Motion off.
 - Claude Code does not record context size, so the context bar appears for Codex sessions only.
 
 ## Brand Commitments
