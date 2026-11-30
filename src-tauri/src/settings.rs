@@ -68,6 +68,14 @@ pub struct Settings {
     pub alert_popup: bool,
     /// Answer permission requests (Allow, Always allow, Deny) in the popup.
     pub answer_from_mika: bool,
+    /// Also pop up the window when an agent finishes or hands back the turn.
+    /// It stays until clicked.
+    pub popup_on_finish: bool,
+    /// Send attention alerts to an ntfy topic (iPhone, then Apple Watch).
+    pub ntfy_enabled: bool,
+    pub ntfy_server: String,
+    /// Anyone who knows the topic can read it, so the default is random.
+    pub ntfy_topic: String,
     pub quiet_hours: bool,
     /// Local time, `HH:MM`.
     pub quiet_start: String,
@@ -99,6 +107,10 @@ impl Default for Settings {
             turn_alert: "chime".into(),
             alert_popup: true,
             answer_from_mika: true,
+            popup_on_finish: true,
+            ntfy_enabled: false,
+            ntfy_server: "https://ntfy.sh".into(),
+            ntfy_topic: crate::ntfy::random_topic(),
             quiet_hours: false,
             quiet_start: "22:00".into(),
             quiet_end: "08:00".into(),
@@ -128,6 +140,11 @@ impl Settings {
         if !["classic", "liquid"].contains(&self.skin.as_str()) {
             self.skin = "classic".into();
         }
+        self.ntfy_server = self.ntfy_server.trim().trim_end_matches('/').to_string();
+        self.ntfy_topic = crate::ntfy::clean_topic(&self.ntfy_topic);
+        if self.ntfy_topic.is_empty() {
+            self.ntfy_topic = crate::ntfy::random_topic();
+        }
         self.sample_interval_ms = self.sample_interval_ms.clamp(500, 10_000);
         self.glass = self.glass.sanitized();
         self
@@ -153,6 +170,15 @@ impl Settings {
 
     pub fn is_quiet_now(&self) -> bool {
         self.is_quiet(Local::now().time())
+    }
+
+    /// True when ntfy is on and quiet hours don't hold the push back at `now`.
+    pub fn push_allowed_at(&self, now: NaiveTime) -> bool {
+        self.ntfy_enabled && !self.is_quiet(now)
+    }
+
+    pub fn push_allowed(&self) -> bool {
+        self.push_allowed_at(Local::now().time())
     }
 }
 
@@ -353,5 +379,38 @@ mod tests {
         let g = s.sanitized().glass;
         assert_eq!((g.transparency, g.frost, g.backdrop.as_str()), (100, 40, "pastel"));
         assert_eq!(g.shine, Glass::default().shine);
+    }
+
+    #[test]
+    fn new_alert_settings_default_sensibly() {
+        // A settings file from before these fields existed.
+        let s: Settings = serde_json::from_str(r#"{"sound":"Glass"}"#).unwrap();
+        let s = s.sanitized();
+        assert!(s.popup_on_finish && !s.ntfy_enabled);
+        assert_eq!(s.ntfy_server, "https://ntfy.sh");
+        assert!(s.ntfy_topic.starts_with("mika-") && s.ntfy_topic.len() == 27, "{}", s.ntfy_topic);
+    }
+
+    #[test]
+    fn sanitizes_ntfy_fields() {
+        let s = Settings {
+            ntfy_topic: "my topic!".into(),
+            ntfy_server: " https://ntfy.example.com/ ".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(s.ntfy_topic, "mytopic");
+        assert_eq!(s.ntfy_server, "https://ntfy.example.com");
+        let s = Settings { ntfy_topic: "🚀".into(), ..Settings::default() }.sanitized();
+        assert!(s.ntfy_topic.starts_with("mika-"), "{}", s.ntfy_topic);
+    }
+
+    #[test]
+    fn quiet_hours_hold_back_pushes() {
+        let t = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        let s = Settings { ntfy_enabled: true, quiet_hours: true, ..Settings::default() };
+        assert!(!s.push_allowed_at(t(23)));
+        assert!(s.push_allowed_at(t(12)));
+        assert!(!Settings::default().push_allowed_at(t(12)), "off by default");
     }
 }
