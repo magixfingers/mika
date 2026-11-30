@@ -71,7 +71,7 @@ export function SystemPanel({ system }: { system: SystemLoad }) {
   const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)}G`;
   const ram = system.memory_total ? system.memory_used / system.memory_total : 0;
   return (
-    <section className="panel load">
+    <section className="load">
       <LoadRow label="CPU" hint="Average use across all cores" fill={system.cpu / 100} value={`${Math.round(system.cpu)}%`} />
       {system.gpu !== null && (
         <LoadRow label="GPU" hint="Utilization of the busiest GPU" fill={system.gpu / 100} value={`${Math.round(system.gpu)}%`} />
@@ -115,7 +115,7 @@ export function Totals({ usage, range }: { usage: Map<string, ModelUsage>; range
       <p className="eyebrow">{RANGE_LABELS[range]}</p>
       {/* Tokens and cost share a line to keep the window short. */}
       <div className="total-line">
-        <p className="total-tokens">
+        <p className={tokens >= 1e9 ? "total-tokens long" : "total-tokens"}>
           {/* Text is written by useRollingNumber, so React never fights the tween. */}
           <span ref={rolling} />
           <span className="total-compact">≈ {compact(tokens)}</span>

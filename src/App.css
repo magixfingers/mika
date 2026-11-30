@@ -423,6 +423,13 @@ h2,
   letter-spacing: 0;
   color: var(--mute);
   margin-left: 8px;
+  /* "≈ 2.7B" is one unit: never split it across lines. */
+  white-space: nowrap;
+}
+
+/* Billions add four characters; step the hero down so the line still fits. */
+.total-tokens.long {
+  font-size: clamp(1.6rem, 6.6vw, 2.3rem);
 }
 
 .total-line {
@@ -559,7 +566,7 @@ h2,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 16px;
-  padding: 8px 12px;
+  padding: 2px 12px;
 }
 
 /* Each cell: label and value on one line, the meter underneath. */
