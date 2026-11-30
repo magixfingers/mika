@@ -2,6 +2,7 @@ mod alert;
 mod attention;
 mod claude_limits;
 mod gpu;
+mod ntfy;
 mod permission;
 mod sampler;
 mod settings;
