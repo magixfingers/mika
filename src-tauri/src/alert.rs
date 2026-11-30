@@ -85,10 +85,19 @@ impl AlertState {
         self.current().filter(|a| a.kind == AlertKind::Permission)
     }
 
-    /// True while a popup that needs an answer is up for another session.
-    pub fn waiting_on_other(&self, session_id: &str) -> bool {
-        self.current()
-            .is_some_and(|a| a.kind.needs_answer() && a.session_id != session_id)
+    /// True while a popup still waiting on an answer is up for another session:
+    /// a live permission request, or a needs-you whose agent is still blocked.
+    pub fn waiting_on_other(&self, session_id: &str, still_waiting: impl Fn(&str) -> bool) -> bool {
+        self.current().is_some_and(|a| {
+            a.session_id != session_id
+                && match a.kind {
+                    // A live request is answered right in the popup.
+                    AlertKind::Permission => true,
+                    // Answered elsewhere (e.g. in the terminal): no longer waiting.
+                    AlertKind::Waiting => still_waiting(&a.session_id),
+                    AlertKind::Done | AlertKind::Turn => false,
+                }
+        })
     }
 
     /// True when the popup is a calm one (finished or your turn) for this
@@ -331,10 +340,21 @@ mod tests {
 
     #[test]
     fn calm_popups_never_block_others() {
-        assert!(!state_with(AlertKind::Turn, "a").waiting_on_other("b"));
-        assert!(!state_with(AlertKind::Done, "a").waiting_on_other("b"));
-        assert!(state_with(AlertKind::Waiting, "a").waiting_on_other("b"));
-        assert!(state_with(AlertKind::Permission, "a").waiting_on_other("b"));
+        let blocked = |_: &str| true;
+        assert!(!state_with(AlertKind::Turn, "a").waiting_on_other("b", blocked));
+        assert!(!state_with(AlertKind::Done, "a").waiting_on_other("b", blocked));
+        assert!(state_with(AlertKind::Waiting, "a").waiting_on_other("b", blocked));
+        assert!(state_with(AlertKind::Permission, "a").waiting_on_other("b", blocked));
+    }
+
+    #[test]
+    fn a_needs_you_popup_stops_blocking_once_its_agent_moves_on() {
+        // The user answered A in the terminal and A is back at work: its stale
+        // popup must not hold back B's popup.
+        let moved_on = |_: &str| false;
+        assert!(!state_with(AlertKind::Waiting, "a").waiting_on_other("b", moved_on));
+        // A live permission request still blocks: it is answered in the popup.
+        assert!(state_with(AlertKind::Permission, "a").waiting_on_other("b", moved_on));
     }
 
     #[test]

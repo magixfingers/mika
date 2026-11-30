@@ -507,7 +507,15 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
         detail: None,
         can_always: false,
     };
-    let busy = app.state::<AlertState>().waiting_on_other(&now.session_id);
+    let still_waiting = |id: &str| {
+        app.state::<Statuses>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|t| t.get(id).map(|s| s.state == AgentState::Waiting))
+            .unwrap_or(false)
+    };
+    let busy = app.state::<AlertState>().waiting_on_other(&now.session_id, still_waiting);
     // Finished, your turn and needs you all join the attention list, which
     // makes the menu-bar ghost take the state's color and bob until clicked.
     // Returns true when the session is new to the list, so it rings once.
