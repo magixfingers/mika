@@ -53,11 +53,13 @@ html[data-window="alert"] body {
   gap: 10px;
 }
 
-.alert-card[data-kind="done"] .alert-label {
+.alert-card[data-kind="done"] .alert-label,
+.alert-card[data-kind="turn"] .alert-label {
   color: var(--body);
 }
 
-.alert-card[data-kind="done"] .alert-dot {
+.alert-card[data-kind="done"] .alert-dot,
+.alert-card[data-kind="turn"] .alert-dot {
   background: var(--body);
   animation: none;
 }

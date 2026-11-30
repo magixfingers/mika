@@ -192,7 +192,7 @@ export interface AttentionItem {
 // Mirrors src-tauri/src/alert.rs.
 
 export interface AlertInfo {
-  kind: "waiting" | "done" | "permission";
+  kind: "waiting" | "done" | "turn" | "permission";
   session_id: string;
   agent: string;
   title: string;

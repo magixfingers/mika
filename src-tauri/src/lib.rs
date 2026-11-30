@@ -156,7 +156,16 @@ fn focus_app(path: String, pid: Option<u32>) {
 fn dismiss_alert(app: AppHandle) {
     match app.state::<AlertState>().permission().and_then(|a| a.request_id) {
         Some(id) => answer_permission(app, id, Choice::Terminal),
-        None => alert::dismiss(&app),
+        None => {
+            // Seen it: a calm popup's ghost call is answered too.
+            if let Some(current) = app.state::<AlertState>().current()
+                && !current.kind.needs_answer()
+                && app.state::<Attention>().remove(&current.session_id).is_some()
+            {
+                attention::publish(&app);
+            }
+            alert::dismiss(&app);
+        }
     }
 }
 
@@ -165,6 +174,12 @@ fn dismiss_alert(app: AppHandle) {
 #[tauri::command]
 fn open_alert_target(app: AppHandle) {
     let Some(asking) = app.state::<AlertState>().permission() else {
+        // Opening it from the popup answers the ghost's call too.
+        if let Some(current) = app.state::<AlertState>().current()
+            && app.state::<Attention>().remove(&current.session_id).is_some()
+        {
+            attention::publish(&app);
+        }
         alert::open_target(&app);
         return;
     };
@@ -193,6 +208,9 @@ fn attention_list(state: State<'_, Attention>) -> Vec<attention::Item> {
 #[tauri::command]
 fn open_attention(app: AppHandle, session_id: String) {
     let Some(item) = app.state::<Attention>().remove(&session_id) else { return };
+    if app.state::<AlertState>().is_calm_for(&session_id) {
+        alert::dismiss(&app);
+    }
     attention::hide_popup(&app);
     attention::publish(&app);
     let (host_app, pid) = host_for(&app, item.agent, item.cwd.as_deref()).unzip();
@@ -508,19 +526,35 @@ fn alert_on_change(app: &AppHandle, before: Option<AgentState>, now: &SessionSta
             let _ = std::process::Command::new("afplay").arg(settings.sound_path()).spawn();
         }
     };
-    let result = match now.state {
-        // Nothing is blocked: the ghost calls and one chime plays, never the popup.
-        AgentState::Turn if settings.turn_alert != "off" => {
-            if raise(AgentState::Turn) && settings.turn_alert == "chime" {
-                chime();
-            }
+    // Nothing is blocked, so a calm popup that stays until clicked; it brings
+    // no sound of its own and never covers a popup waiting on an answer.
+    let calm_popup = |kind, title: String| {
+        if settings.alert_popup && settings.popup_on_finish && !busy {
+            alert::show(app, info(kind, title, folder.clone()), None).map_err(|e| e.to_string())
+        } else {
             Ok(())
+        }
+    };
+    let result = match now.state {
+        // Nothing is blocked: the ghost calls, one chime plays, and the popup
+        // opens if the user wants it.
+        AgentState::Turn if settings.turn_alert != "off" => {
+            if raise(AgentState::Turn) {
+                if settings.turn_alert == "chime" {
+                    chime();
+                }
+                calm_popup(AlertKind::Turn, format!("{label}: your turn"))
+            } else {
+                Ok(())
+            }
         }
         AgentState::Done if settings.alert_on_done => {
             if raise(AgentState::Done) {
                 chime();
+                calm_popup(AlertKind::Done, format!("{label} finished"))
+            } else {
+                Ok(())
             }
-            Ok(())
         }
         // Blocked: the ghost turns red, and the popup still opens on its own
         // so a permission request can be answered right away.
@@ -581,9 +615,13 @@ fn track(app: &AppHandle, event: HookEvent) -> Option<(Option<AgentState>, Optio
     // Back at work, or the session ended: it no longer needs the user.
     if let Some((_, after)) = &change
         && after.as_ref().is_none_or(|s| matches!(s.state, AgentState::Thinking | AgentState::Working))
-        && app.state::<Attention>().remove(&id).is_some()
     {
-        attention::publish(app);
+        if app.state::<AlertState>().is_calm_for(&id) {
+            alert::dismiss(app);
+        }
+        if app.state::<Attention>().remove(&id).is_some() {
+            attention::publish(app);
+        }
     }
     change
 }

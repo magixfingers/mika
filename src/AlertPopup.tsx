@@ -71,6 +71,7 @@ export function AlertPopup() {
   // Herdr runs agents in its "Herdr Core" helper; the app the user sees is Herdr.
   const app = info.host_app?.split("/").pop()?.replace(/\.app$/, "").replace(/ Core$/, "");
   const done = info.kind === "done";
+  const turn = info.kind === "turn";
   const asking = info.kind === "permission" && info.request_id !== null;
   const risky = asking && isRisky(info.tool, info.detail);
   const open = () => invoke("open_alert_target");
@@ -84,13 +85,13 @@ export function AlertPopup() {
         <div className="alert-eyebrow" data-tauri-drag-region>
           <span className="alert-label">
             <span className="alert-dot" aria-hidden />
-            {done ? "Finished" : asking ? "Wants permission" : "Needs you"}
+            {done ? "Finished" : turn ? "Your turn" : asking ? "Wants permission" : "Needs you"}
           </span>
           <span className="alert-time">{waitingFor(info.since_ms, now)}</span>
         </div>
         {/* The whole message is a click target; the eyebrow above stays the drag handle. */}
         <div className="alert-head" onClick={open} title={app ? `Go to the session in ${app}` : "Go to the session"}>
-          <Mika state={done ? "done" : "waiting"} size={40} />
+          <Mika state={done ? "done" : turn ? "turn" : "waiting"} size={40} />
           <div className="alert-text">
             <p className="alert-title" id="alert-title">
               {info.title}
